@@ -8,7 +8,19 @@ export async function renderCourse(app) {
   const quizAttempts = await api.get('/quizzes/my/attempts');
   
   const quizMap = {};
-  quizAttempts.forEach(a => { quizMap[a.session_number] = a; });
+  quizAttempts.forEach(a => {
+    const sid = a.session_number;
+    if (!quizMap[sid]) {
+      quizMap[sid] = { ...a, attempts: 1, maxScore: parseFloat(a.score) || 0 };
+    } else {
+      quizMap[sid].attempts++;
+      const sc = parseFloat(a.score) || 0;
+      if (sc > quizMap[sid].maxScore) {
+        quizMap[sid].maxScore = sc;
+        quizMap[sid].score = a.score;
+      }
+    }
+  });
 
   // Check attendance
   let attendanceSet = new Set();
@@ -63,7 +75,11 @@ export async function renderCourse(app) {
                     ${user.role === 'student' ? (
                       attendanceSet.has(s.id) 
                         ? '<span class="badge badge-success">✅ Có mặt</span>' 
-                        : '<span class="badge badge-danger">❌ Vắng</span>'
+                        : (quiz && (quiz.maxScore >= 8 || quiz.attempts >= 5)
+                            ? '<span class="badge badge-warning" title="Vào Chi tiết buổi học -> Gửi đánh giá & Tải bài giảng để hoàn tất điểm danh">⏳ Chưa tải bài giảng</span>'
+                            : (quiz
+                                ? `<span class="badge badge-warning" title="Cần đạt Quiz >= 8.0/10 hoặc làm đủ 5 lần để được tính điểm danh">⏳ Cần Quiz ≥ 8đ (${quiz.attempts}/5)</span>`
+                                : '<span class="badge badge-danger">❌ Vắng</span>'))
                     ) : ''}
                     ${s.hasExam ? '<span class="badge badge-danger">Có kiểm tra</span>' : ''}
                   </div>

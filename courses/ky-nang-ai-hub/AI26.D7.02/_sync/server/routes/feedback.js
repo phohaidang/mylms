@@ -117,25 +117,28 @@ router.get('/:sessionId/check', authenticate, async (req, res) => {
  */
 router.get('/my-attendance', authenticate, async (req, res) => {
   try {
+    const currentSid = String(req.user.student_id || '').trim();
     // Get downloaded slides
-    const logs = await db.find('attendance_log', a => a.student_id === req.user.student_id);
-    const downloadedSessions = logs.map(l => parseInt(l.session_id));
+    const logs = await db.find('attendance_log', a => String(a.student_id || '').trim() === currentSid);
+    const downloadedSessions = [...new Set(logs.map(l => parseInt(l.session_id)).filter(n => !isNaN(n)))];
     
-    // Get completed quizzes (score === 10 or attempts >= 5)
-    const quizAttempts = await db.find('quiz_attempts', a => a.student_id === req.user.student_id);
+    // Get completed quizzes (score >= 8 or attempts >= 5)
+    const quizAttempts = await db.find('quiz_attempts', a => String(a.student_id || '').trim() === currentSid);
     const quizStatus = {};
     quizAttempts.forEach(a => {
       const sid = parseInt(a.session_number);
+      if (isNaN(sid)) return;
       if (!quizStatus[sid]) quizStatus[sid] = { maxScore: 0, attempts: 0 };
       quizStatus[sid].attempts++;
-      if (parseFloat(a.score) > quizStatus[sid].maxScore) {
-        quizStatus[sid].maxScore = parseFloat(a.score);
+      const score = parseFloat(a.score) || 0;
+      if (score > quizStatus[sid].maxScore) {
+        quizStatus[sid].maxScore = score;
       }
     });
     
-    // Attended = Slide Downloaded AND Quiz Completed
+    // Attended = Slide Downloaded AND (Quiz >= 8 OR Attempts >= 5)
     const attendedSessions = downloadedSessions.filter(sid => 
-      quizStatus[sid] && (quizStatus[sid].maxScore >= 10 || quizStatus[sid].attempts >= 5)
+      quizStatus[sid] && (quizStatus[sid].maxScore >= 8 || quizStatus[sid].attempts >= 5)
     );
     
     res.json(attendedSessions);
@@ -209,32 +212,35 @@ router.get('/admin/attendance', authenticate, adminOnly, async (req, res) => {
     // Calculate quiz completion per student per session
     const quizStatus = {}; // { student_id: { session_id: { maxScore, attempts } } }
     allQuizzes.forEach(q => {
+      const studentId = String(q.student_id || '').trim();
       const sid = parseInt(q.session_number);
-      if (isNaN(sid)) return;
-      if (!quizStatus[q.student_id]) quizStatus[q.student_id] = {};
-      if (!quizStatus[q.student_id][sid]) quizStatus[q.student_id][sid] = { maxScore: 0, attempts: 0 };
+      if (!studentId || isNaN(sid)) return;
+      if (!quizStatus[studentId]) quizStatus[studentId] = {};
+      if (!quizStatus[studentId][sid]) quizStatus[studentId][sid] = { maxScore: 0, attempts: 0 };
       
-      quizStatus[q.student_id][sid].attempts++;
-      if (parseFloat(q.score) > quizStatus[q.student_id][sid].maxScore) {
-        quizStatus[q.student_id][sid].maxScore = parseFloat(q.score);
+      quizStatus[studentId][sid].attempts++;
+      const score = parseFloat(q.score) || 0;
+      if (score > quizStatus[studentId][sid].maxScore) {
+        quizStatus[studentId][sid].maxScore = score;
       }
     });
 
-    // Group by session (Only include if Slide Downloaded AND Quiz Completed)
+    // Group by session (Only include if Slide Downloaded AND (Quiz >= 8 OR Attempts >= 5))
     const grouped = {};
     allAttendance.forEach(a => {
+      const studentId = String(a.student_id || '').trim();
       const sid = String(a.session_id || '').match(/\d+/) ? parseInt(String(a.session_id).match(/\d+/)[0]) : NaN;
-      if (isNaN(sid)) return;
+      if (!studentId || isNaN(sid)) return;
       
       // Check quiz requirement
-      const qs = quizStatus[a.student_id]?.[sid];
-      if (!qs || (qs.maxScore < 10 && qs.attempts < 5)) return;
+      const qs = quizStatus[studentId]?.[sid];
+      if (!qs || (qs.maxScore < 8 && qs.attempts < 5)) return;
 
       if (!grouped[sid]) {
         grouped[sid] = { session_id: sid, students: [] };
       }
       grouped[sid].students.push({
-        student_id: a.student_id,
+        student_id: studentId,
         student_name: a.student_name,
         checked_in_at: a.checked_in_at // Time of slide download
       });
